@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Test
+        run: pytest -q
+
+  smoke:
+    # End-to-end: seed a database, start the server, exercise the API.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Seed and serve
+        run: |
+          socdash --db /tmp/soc.db seed
+          socdash --db /tmp/soc.db serve --port 8080 &
+          for _ in $(seq 1 20); do
+            curl -sf http://127.0.0.1:8080/api/health && break
+            sleep 0.5
+          done
+
+      - name: Dashboard is served
+        run: |
+          curl -sf http://127.0.0.1:8080/ | grep -q "SOC Dashboard" \
+            || { echo "::error::dashboard did not render"; exit 1; }
+          echo "dashboard served"
+
+      - name: API returns incidents with risk factors
+        run: |
+          python - <<'PY'
+          import json, sys, urllib.request
+
+          incidents = json.load(urllib.request.urlopen("http://127.0.0.1:8080/api/incidents"))
+          if not incidents:
+              sys.exit("no incidents returned")
+          first = incidents[0]
+          if not first.get("factors"):
+              sys.exit("incident has no risk factors - scoring is not explainable")
+          if not (0 <= first["risk"] <= 100):
+              sys.exit(f"risk out of range: {first['risk']}")
+          print(f"top incident risk={first['risk']} factors={len(first['factors'])}")
+          PY
+
+      - name: Ingest via the API
+        run: |
+          code=$(curl -s -o /tmp/out.json -w "%{http_code}" -X POST \
+            http://127.0.0.1:8080/api/ingest \
+            -H 'Content-Type: application/json' \
+            -d '[{"type":"port_scan","severity":"medium","src_ip":"198.51.100.9"}]')
+          test "$code" = "201" || { echo "::error::ingest returned $code"; exit 1; }
+          grep -q '"events": 1' /tmp/out.json || { echo "::error::bad ingest response"; exit 1; }
+          echo "ingest accepted"
+
+      - name: Metrics endpoint
+        run: |
+          curl -sf http://127.0.0.1:8080/api/metrics | grep -q '"incidents"' \
+            || { echo "::error::metrics missing"; exit 1; }
+          echo "metrics ok"

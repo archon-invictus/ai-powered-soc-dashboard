@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-powered-soc-dashboard"
+version = "0.1.0"
+description = "AI-assisted security operations dashboard: ingest alerts, correlate incidents, triage"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "ai-powered-soc-dashboard contributors" }]
+keywords = ["soc", "security-operations", "siem", "triage", "incident-response", "dashboard"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Information Technology",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+]
+# Zero dependencies: SQLite and http.server are in the standard library, so the
+# whole dashboard runs with `pip install` and nothing else.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+socdash = "socdash.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+socdash = ["*.html", "*.css", "*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# ui.py embeds CSS and JS in a string literal; line length is not meaningful there.
+"src/socdash/ui.py" = ["E501"]
